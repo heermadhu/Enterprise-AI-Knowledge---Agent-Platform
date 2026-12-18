@@ -14,6 +14,7 @@ def async_database_url(url: str) -> str:
         parsed = parsed.set(drivername="postgresql+asyncpg")
 
     query = dict(parsed.query)
+    query.pop("channel_binding", None)
     sslmode = query.pop("sslmode", None)
     if sslmode is not None:
         query.setdefault("ssl", sslmode)

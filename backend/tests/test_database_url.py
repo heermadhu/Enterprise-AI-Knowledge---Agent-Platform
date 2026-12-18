@@ -1,5 +1,6 @@
 from app.config import Settings
 from app.database_url import async_database_url, migration_database_url
+from sqlalchemy.ext.asyncio import create_async_engine
 
 
 def test_neon_pooled_database_url_uses_asyncpg_and_ssl() -> None:
@@ -14,6 +15,20 @@ def test_neon_pooled_database_url_uses_asyncpg_and_ssl() -> None:
     assert "sslmode" not in converted
 
 
+async def test_asyncpg_url_removes_channel_binding_and_preserves_ssl() -> None:
+    converted = async_database_url(
+        "postgresql://app:not-a-real-password@ep-example-pooler.region.aws.neon.tech/app"
+        "?channel_binding=require&sslmode=require"
+    )
+    engine = create_async_engine(converted)
+    try:
+        assert engine.url.drivername == "postgresql+asyncpg"
+        assert "channel_binding" not in engine.url.query
+        assert engine.url.query["ssl"] == "require"
+    finally:
+        await engine.dispose()
+
+
 def test_direct_neon_migration_url_is_selected_and_normalized() -> None:
     settings = Settings(
         database_url="postgresql://app:not-a-real-password@ep-example-pooler.region.aws.neon.tech/app?sslmode=require",
@@ -26,6 +41,23 @@ def test_direct_neon_migration_url_is_selected_and_normalized() -> None:
     assert "ep-example.region.aws.neon.tech" in converted
     assert "pooler" not in converted
     assert converted.startswith("postgresql+asyncpg://")
+    assert "ssl=require" in converted
+
+
+def test_migration_url_removes_channel_binding_and_preserves_ssl() -> None:
+    settings = Settings(
+        database_url="postgresql://app:not-a-real-password@pooled.example/app",
+        migration_database_url=(
+            "postgresql://app:not-a-real-password@direct.example/app"
+            "?channel_binding=require&sslmode=require"
+        ),
+    )
+
+    converted = async_database_url(migration_database_url(settings, environ={}))
+
+    assert converted.startswith("postgresql+asyncpg://")
+    assert "direct.example" in converted
+    assert "channel_binding" not in converted
     assert "ssl=require" in converted
 
 
