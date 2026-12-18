@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.embeddings import embed_texts, embedding_signature
 from app.ingestion import chunk_pages, extract_pages
+from app.db import SessionLocal
 from app.models import Document, DocumentChunk
 from app.vector_store import get_vector_store
 
@@ -66,29 +67,11 @@ async def ingest_document(
         status="processing",
         page_count=len(pages),
     )
-    vector_ids: list[str] = []
     try:
         session.add(document)
         await session.flush()
         vectors = await embed_texts([chunk.content for chunk in chunks])
-        vector_ids = [str(uuid4()) for _ in chunks]
-        await get_vector_store().upsert(
-            [
-                {
-                    "id": vector_id,
-                    "vector": vector,
-                    "payload": {
-                        "document_id": document.id,
-                        "filename": safe_name,
-                        "page_number": chunk.page_number,
-                        "chunk_index": chunk.chunk_index,
-                        "content": chunk.content,
-                        "embedding_signature": embedding_signature(),
-                    },
-                }
-                for vector_id, vector, chunk in zip(vector_ids, vectors, chunks)
-            ]
-        )
+        signature = embedding_signature()
         session.add_all(
             [
                 DocumentChunk(
@@ -96,25 +79,43 @@ async def ingest_document(
                     chunk_index=chunk.chunk_index,
                     page_number=chunk.page_number,
                     content=chunk.content,
-                    vector_id=vector_id,
+                    vector_id=str(uuid4()),
+                    embedding=vector,
+                    embedding_signature=signature,
+                    metadata_json={
+                        "filename": safe_name,
+                        "document_id": document.id,
+                        "page_number": chunk.page_number,
+                        "chunk_index": chunk.chunk_index,
+                    },
                 )
-                for chunk, vector_id in zip(chunks, vector_ids)
+                for chunk, vector in zip(chunks, vectors)
             ]
         )
         document.status = "indexed"
         await session.commit()
     except Exception:
         await session.rollback()
-        await get_vector_store().delete(vector_ids)
         await asyncio.to_thread(file_path.unlink, missing_ok=True)
         raise
     await session.refresh(document)
     return document
 
 
-async def retrieve_chunks(query: str, limit: int = 6) -> list[dict]:
+async def retrieve_chunks(
+    query: str, limit: int = 6, session: AsyncSession | None = None
+) -> list[dict]:
     query_vector = (await embed_texts([query]))[0]
-    hits = await get_vector_store().search(query_vector, limit=max(limit * 4, 24))
+    signature = embedding_signature()
+    if session is None:
+        async with SessionLocal() as search_session:
+            hits = await get_vector_store().search(
+                search_session, query_vector, signature, limit=max(limit * 4, 24)
+            )
+    else:
+        hits = await get_vector_store().search(
+            session, query_vector, signature, limit=max(limit * 4, 24)
+        )
     requested_year = re.search(r"\b20\d{2}\b", query)
     requested_quarters = {
         f"q{quarter}" for quarter in re.findall(r"\bq([1-4])\b", query.lower())
@@ -162,6 +163,7 @@ async def retrieve_chunks(query: str, limit: int = 6) -> list[dict]:
                 "semantic_score": round(semantic_score, 4),
                 "document_id": payload.get("document_id"),
                 "chunk_index": payload.get("chunk_index"),
+                "metadata": payload.get("metadata", {}),
             }
         )
     return sorted(results, key=lambda item: item["score"], reverse=True)[:limit]
@@ -175,30 +177,23 @@ async def rebuild_vector_index(session: AsyncSession) -> int:
             .order_by(DocumentChunk.id)
         )
     ).all()
-    vector_store = get_vector_store()
     signature = embedding_signature()
-    point_count = await vector_store.count()
-    if point_count == len(rows) and await vector_store.index_signature() == signature:
+    if rows and all(
+        chunk.embedding is not None and chunk.embedding_signature == signature
+        for chunk, _ in rows
+    ):
         return 0
-    await vector_store.clear()
     if not rows:
         return 0
     vectors = await embed_texts([chunk.content for chunk, _ in rows])
-    await vector_store.upsert(
-        [
-            {
-                "id": chunk.vector_id,
-                "vector": vector,
-                "payload": {
-                    "document_id": chunk.document_id,
-                    "filename": filename,
-                    "page_number": chunk.page_number,
-                    "chunk_index": chunk.chunk_index,
-                    "content": chunk.content,
-                    "embedding_signature": signature,
-                },
-            }
-            for (chunk, filename), vector in zip(rows, vectors)
-        ]
-    )
+    for (chunk, filename), vector in zip(rows, vectors):
+        chunk.embedding = vector
+        chunk.embedding_signature = signature
+        chunk.metadata_json = {
+            "filename": filename,
+            "document_id": chunk.document_id,
+            "page_number": chunk.page_number,
+            "chunk_index": chunk.chunk_index,
+        }
+    await session.commit()
     return len(rows)

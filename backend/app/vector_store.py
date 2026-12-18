@@ -1,113 +1,87 @@
-import asyncio
-from functools import lru_cache
-from uuid import UUID
+import math
 
-from qdrant_client import QdrantClient, models
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
+from app.models import Document, DocumentChunk
 
 
 class VectorStore:
-    def __init__(self) -> None:
-        settings = get_settings()
-        self.collection = settings.qdrant_collection
-        self.client = (
-            QdrantClient(":memory:")
-            if settings.qdrant_url == ":memory:"
-            else QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
+    async def search(
+        self,
+        session: AsyncSession,
+        vector: list[float],
+        signature: str,
+        limit: int = 6,
+    ) -> list[dict]:
+        statement = (
+            select(DocumentChunk, Document.filename)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(
+                DocumentChunk.embedding_signature == signature,
+                DocumentChunk.embedding.is_not(None),
+            )
         )
-
-    def _ensure_collection(self, vector_size: int) -> None:
-        collections = self.client.get_collections().collections
-        if any(collection.name == self.collection for collection in collections):
-            info = self.client.get_collection(self.collection)
-            configured_size = info.config.params.vectors.size
-            if configured_size != vector_size:
-                raise ValueError(
-                    f"Qdrant collection vector dimension is {configured_size}, expected {vector_size}."
+        if session.bind is not None and session.bind.dialect.name == "postgresql":
+            distance = DocumentChunk.embedding.cosine_distance(vector)
+            rows = (
+                await session.execute(
+                    select(DocumentChunk, Document.filename, distance)
+                    .join(Document, Document.id == DocumentChunk.document_id)
+                    .where(
+                        DocumentChunk.embedding_signature == signature,
+                        DocumentChunk.embedding.is_not(None),
+                    )
+                    .order_by(distance)
+                    .limit(limit)
                 )
-            return
-        self.client.create_collection(
-            collection_name=self.collection,
-            vectors_config=models.VectorParams(size=vector_size, distance=models.Distance.COSINE),
-        )
+            ).all()
+            return [
+                {
+                    "id": chunk.vector_id,
+                    "score": (1.0 - float(distance_value)) / 2 + 0.5,
+                    "payload": self._payload(chunk, filename),
+                }
+                for chunk, filename, distance_value in rows
+            ]
 
-    async def upsert(self, points: list[dict]) -> None:
-        if not points:
-            return
-        await asyncio.to_thread(self._ensure_collection, len(points[0]["vector"]))
-        qdrant_points = [
-            models.PointStruct(
-                id=point["id"],
-                vector=point["vector"],
-                payload=point["payload"],
+        rows = (await session.execute(statement)).all()
+        scored = [
+            (
+                self._cosine_similarity(vector, chunk.embedding),
+                chunk,
+                filename,
             )
-            for point in points
+            for chunk, filename in rows
+            if chunk.embedding is not None and len(chunk.embedding) == len(vector)
         ]
-        for offset in range(0, len(qdrant_points), 256):
-            await asyncio.to_thread(
-                self.client.upsert,
-                collection_name=self.collection,
-                points=qdrant_points[offset : offset + 256],
-                wait=True,
-            )
-
-    async def search(self, vector: list[float], limit: int = 6) -> list[dict]:
-        await asyncio.to_thread(self._ensure_collection, len(vector))
-        results = await asyncio.to_thread(
-            self.client.query_points,
-            collection_name=self.collection,
-            query=vector,
-            limit=limit,
-            with_payload=True,
-        )
+        scored.sort(key=lambda row: row[0], reverse=True)
         return [
-            {"id": str(point.id), "score": point.score, "payload": point.payload or {}}
-            for point in results.points
+            {
+                "id": chunk.vector_id,
+                "score": (score + 1.0) / 2,
+                "payload": self._payload(chunk, filename),
+            }
+            for score, chunk, filename in scored[:limit]
         ]
 
-    async def delete(self, point_ids: list[str]) -> None:
-        if not point_ids:
-            return
-        await asyncio.to_thread(
-            self.client.delete,
-            collection_name=self.collection,
-            points_selector=models.PointIdsList(points=point_ids),
-            wait=True,
-        )
+    @staticmethod
+    def _cosine_similarity(left: list[float], right: list[float]) -> float:
+        magnitude_left = math.sqrt(sum(value * value for value in left))
+        magnitude_right = math.sqrt(sum(value * value for value in right))
+        if not magnitude_left or not magnitude_right:
+            return 0.0
+        return sum(a * b for a, b in zip(left, right)) / (magnitude_left * magnitude_right)
 
-    async def health(self) -> None:
-        await asyncio.to_thread(self.client.get_collections)
-
-    async def count(self) -> int:
-        collections = await asyncio.to_thread(self.client.get_collections)
-        if not any(collection.name == self.collection for collection in collections.collections):
-            return 0
-        result = await asyncio.to_thread(self.client.count, self.collection, exact=True)
-        return result.count
-
-    async def index_signature(self) -> str | None:
-        collections = await asyncio.to_thread(self.client.get_collections)
-        if not any(collection.name == self.collection for collection in collections.collections):
-            return None
-        points, _ = await asyncio.to_thread(
-            self.client.scroll,
-            collection_name=self.collection,
-            limit=1,
-            with_payload=True,
-            with_vectors=False,
-        )
-        if not points or not points[0].payload:
-            return None
-        signature = points[0].payload.get("embedding_signature")
-        return signature if isinstance(signature, str) else None
-
-    async def clear(self) -> None:
-        collections = await asyncio.to_thread(self.client.get_collections)
-        if any(collection.name == self.collection for collection in collections.collections):
-            await asyncio.to_thread(self.client.delete_collection, self.collection)
-
-
-@lru_cache
+    @staticmethod
+    def _payload(chunk: DocumentChunk, filename: str) -> dict:
+        return {
+            "document_id": chunk.document_id,
+            "filename": filename,
+            "page_number": chunk.page_number,
+            "chunk_index": chunk.chunk_index,
+            "content": chunk.content,
+            "metadata": chunk.metadata_json or {},
+        }
 def get_vector_store() -> VectorStore:
     return VectorStore()

@@ -23,7 +23,6 @@ from app.routers.evaluations import router as evaluations_router
 from app.routers.monitoring import router as monitoring_router
 from app.routers.settings import router as settings_router
 from app.seed import seed_business_data, seed_source_documents
-from app.vector_store import get_vector_store
 
 settings = get_settings()
 logger = logging.getLogger("novatech.api")
@@ -35,6 +34,8 @@ rate_limit_lock = asyncio.Lock()
 async def lifespan(_: FastAPI):
     if settings.app_env != "production":
         async with engine.begin() as connection:
+            if connection.dialect.name == "postgresql":
+                await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await connection.run_sync(Base.metadata.create_all)
     async with SessionLocal() as session:
         await seed_business_data(session)
@@ -74,9 +75,14 @@ async def health(request: Request) -> JSONResponse:
             await session.execute(text("SELECT 1"))
     except Exception:
         database_status = "unavailable"
-    try:
-        await get_vector_store().health()
-    except Exception:
+    if database_status == "ok":
+        try:
+            async with SessionLocal() as session:
+                if session.bind is not None and session.bind.dialect.name == "postgresql":
+                    await session.execute(text("SELECT '[1,2]'::vector <=> '[1,2]'::vector"))
+        except Exception:
+            vector_status = "unavailable"
+    else:
         vector_status = "unavailable"
     healthy = database_status == "ok" and vector_status == "ok"
     return JSONResponse(

@@ -12,14 +12,14 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
-      - key: QDRANT_URL
-        sync: false
-      - key: QDRANT_API_KEY
+      - key: MIGRATION_DATABASE_URL
         sync: false
       - key: CORS_ORIGINS
         value: https://novatech-frontend.onrender.com
       - key: EMBEDDING_PROVIDER
         value: local
+      - key: EMBEDDING_MODEL
+        value: text-embedding-3-small
       - key: LLM_PROVIDER
         value: disabled
       - key: UPLOAD_DIR

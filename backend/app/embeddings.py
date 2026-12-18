@@ -62,5 +62,9 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
             ]
             if len(batch_vectors) != len(batch):
                 raise ValueError("Embedding provider returned an unexpected number of vectors.")
+            if batch_vectors and any(len(vector) != len(batch_vectors[0]) for vector in batch_vectors):
+                raise ValueError("Embedding provider returned inconsistent vector dimensions.")
+            if vectors and batch_vectors and len(batch_vectors[0]) != len(vectors[0]):
+                raise ValueError("Embedding provider returned inconsistent vector dimensions.")
             vectors.extend(batch_vectors)
     return vectors

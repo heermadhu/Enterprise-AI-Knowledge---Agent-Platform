@@ -1,13 +1,7 @@
 from app.agent import answer_query
-from app.config import get_settings
-from app.vector_store import get_vector_store
 
 
-async def test_agent_explicitly_reports_insufficient_evidence(db_session, monkeypatch) -> None:
-    settings = get_settings()
-    monkeypatch.setattr(settings, "qdrant_collection", "empty_evidence_test")
-    get_vector_store.cache_clear()
-
+async def test_agent_explicitly_reports_insufficient_evidence(db_session) -> None:
     response = await answer_query("What was the CEO's blood type?", db_session)
 
     assert "don't have enough indexed evidence" in response["answer"].lower()
@@ -15,7 +9,7 @@ async def test_agent_explicitly_reports_insufficient_evidence(db_session, monkey
 
 
 async def test_agent_abstains_when_retrieved_chunks_are_weakly_relevant(db_session, monkeypatch) -> None:
-    async def weak_evidence(query: str, limit: int) -> list[dict]:
+    async def weak_evidence(query: str, limit: int, session=None) -> list[dict]:
         return [
             {
                 "filename": "HR_Handbook.txt",

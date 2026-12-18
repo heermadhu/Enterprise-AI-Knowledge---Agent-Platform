@@ -15,6 +15,7 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from pgvector.sqlalchemy import Vector
 
 
 class Base(DeclarativeBase):
@@ -105,6 +106,11 @@ class DocumentChunk(Base):
     page_number: Mapped[int | None] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text)
     vector_id: Mapped[str] = mapped_column(String(64), unique=True)
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector().with_variant(JSON(), "sqlite"), nullable=True
+    )
+    embedding_signature: Mapped[str | None] = mapped_column(String(512))
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     document: Mapped[Document] = relationship(back_populates="chunks")
 
 

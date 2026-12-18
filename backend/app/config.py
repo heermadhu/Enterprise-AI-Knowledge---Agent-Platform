@@ -11,9 +11,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_name: str = "NovaTech AI Knowledge Platform"
     database_url: str = "sqlite+aiosqlite:///./novatech.db"
-    qdrant_url: str = ":memory:"
-    qdrant_api_key: str | None = None
-    qdrant_collection: str = "novatech_documents"
+    migration_database_url: str | None = None
     upload_dir: str = "./uploads"
     max_upload_mb: int = Field(default=20, ge=1, le=100)
     chunk_size: int = Field(default=900, ge=100, le=8000)

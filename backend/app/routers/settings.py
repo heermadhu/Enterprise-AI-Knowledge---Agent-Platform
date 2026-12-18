@@ -22,7 +22,7 @@ async def settings_status() -> dict:
             "model": settings.embedding_model if settings.embedding_provider != "local" else "local-hashing-384",
             "configured": settings.embedding_provider == "local" or bool(settings.embedding_api_key),
         },
-        "vector_store": "qdrant",
+        "vector_store": "pgvector",
         "max_upload_mb": settings.max_upload_mb,
         "chunk_size": settings.chunk_size,
         "chunk_overlap": settings.chunk_overlap,

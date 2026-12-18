@@ -11,7 +11,6 @@ from app.db import get_session
 from app.document_service import DuplicateDocumentError, ingest_document, retrieve_chunks
 from app.ingestion import EmptyDocumentError, UnsupportedDocumentError
 from app.models import Document, DocumentChunk
-from app.vector_store import get_vector_store
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -85,8 +84,10 @@ async def upload_document(
 
 
 @router.post("/search")
-async def search_documents(request: SearchRequest) -> dict:
-    citations = await retrieve_chunks(request.query, request.limit)
+async def search_documents(
+    request: SearchRequest, session: AsyncSession = Depends(get_session)
+) -> dict:
+    citations = await retrieve_chunks(request.query, request.limit, session)
     return {"query": request.query, "citations": citations}
 
 
@@ -144,8 +145,9 @@ async def delete_document(document_id: int, session: AsyncSession = Depends(get_
             select(DocumentChunk).where(DocumentChunk.document_id == document_id)
         )
     ).all()
-    await get_vector_store().delete([chunk.vector_id for chunk in chunks])
     storage_path = Path(document.storage_path)
+    for chunk in chunks:
+        await session.delete(chunk)
     await session.delete(document)
     await session.commit()
     await asyncio.to_thread(storage_path.unlink, missing_ok=True)

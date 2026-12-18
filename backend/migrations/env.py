@@ -1,19 +1,27 @@
 import asyncio
 from logging.config import fileConfig
+import os
 
 from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config import get_settings
+from app.db import async_database_url
 from app.models import Base
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+settings = get_settings()
+database_url = (
+    os.environ.get("MIGRATION_DATABASE_URL")
+    or settings.migration_database_url
+    or settings.database_url
+)
 config.set_main_option(
     "sqlalchemy.url",
-    get_settings().database_url.replace("%", "%%"),
+    async_database_url(database_url).replace("%", "%%"),
 )
 target_metadata = Base.metadata
 

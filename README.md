@@ -4,7 +4,7 @@ A full-stack enterprise knowledge workspace for evidence-backed answers across c
 
 ## Features
 
-- **Documents and RAG:** Upload PDF, DOCX, TXT, or CSV files; extract and clean text; split it into metadata-bearing chunks; embed and index chunks in Qdrant; retrieve and rerank evidence; and return citations with filename, page when available, and snippet.
+- **Documents and RAG:** Upload PDF, DOCX, TXT, or CSV files; extract and clean text; split it into metadata-bearing chunks; store chunk text and embeddings together in PostgreSQL with pgvector; retrieve and rerank evidence; and return citations with filename, page when available, and snippet.
 - **Business data:** PostgreSQL-backed customers, products, orders, sales, and monthly revenue, with an interactive database overview and natural-language query UI. The deterministic seed contains 120 customers, 20 products, 1,200 orders, and 12 months of internally consistent 2025 revenue.
 - **Tool-using assistant:** Routes questions to document search, safe database queries, a calculator, and document metadata search. Multi-source questions can combine database comparisons, calculations, and report evidence. The UI receives tool/source summaries, not chain-of-thought.
 - **Evaluation and monitoring:** Run a 48-case dataset covering document retrieval, SQL, calculations, cross-source answers, ambiguity, citations, and insufficient evidence. Persist run-level and case-level measurements, and inspect request latency, tools, retrieval counts, token use, status, and errors.
@@ -25,9 +25,8 @@ Open:
 - Web app: <http://localhost:5173>
 - API documentation: <http://localhost:8000/docs>
 - Health check: <http://localhost:8000/api/health>
-- Qdrant dashboard: <http://localhost:6333/dashboard>
 
-The Compose stack starts PostgreSQL, Qdrant, FastAPI, and the Vite development server. The backend runs the Alembic migration before starting. The sample PostgreSQL password in Compose is for local development only; replace it and other deployment credentials outside a local demo. Do not commit `.env`.
+The Compose stack starts PostgreSQL, FastAPI, and the Vite development server. PostgreSQL enables the pgvector extension through Alembic; the backend runs migrations before starting. The sample PostgreSQL password in Compose is for local development only; replace it and other deployment credentials outside a local demo. Do not commit `.env`.
 
 ### Configure hosted AI (optional)
 
@@ -44,11 +43,17 @@ EMBEDDING_MODEL=text-embedding-3-small
 EMBEDDING_BASE_URL=https://api.openai.com/v1
 ```
 
-Use one embedding model consistently for indexing and retrieval. Restart the backend after changing providers or embedding models; it detects the embedding configuration signature in the vector index and rebuilds vectors from the source chunks in PostgreSQL. Never expose provider keys in the frontend.
+Use one embedding model consistently for indexing and retrieval. At startup, the backend compares the provider/model/base-URL signature on stored chunks and re-embeds them when it changes. The default local hashing embedder remains deterministic and 384-dimensional; hosted provider dimensions are stored as returned. Never expose provider keys in the frontend.
+
+### Deploy to Render with Neon
+
+Create a Neon PostgreSQL database with the pgvector extension supported. Configure the Render backend’s `DATABASE_URL` with Neon’s pooled connection URL and, when available, `MIGRATION_DATABASE_URL` with the direct non-pooled URL for Alembic. The Render blueprint runs `alembic upgrade head` before Uvicorn, sets local embeddings and disables the LLM by default, and uses the configured frontend origin for CORS. Set the frontend `VITE_API_URL` to the deployed API URL. The static-site rewrite keeps client-side routes working.
+
+Render’s configured `/tmp/uploads` is not persistent. Extracted document text, chunks, embeddings, metadata, citations, and source-context viewing are stored in Neon. The original uploaded file bytes are not retained across instance replacement; configure durable object storage separately if original-file downloads or reprocessing are needed.
 
 ## Local development without Docker
 
-Requirements: Python 3.11+, Node.js 20.19+ (or 22.12+), and npm. For the simplest local run, use SQLite and in-memory Qdrant; neither requires a separate service.
+Requirements: Python 3.11+, Node.js 20.19+ (or 22.12+), and npm. The simplest local backend run uses SQLite and does not require an external vector service.
 
 In one terminal, from the repository root:
 
@@ -57,11 +62,10 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r backend\requirements-dev.txt
 Set-Location backend
 $env:DATABASE_URL = "sqlite+aiosqlite:///./novatech.db"
-$env:QDRANT_URL = ":memory:"
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
 
-The backend creates local development tables, seeds the business data and bundled documents, and rebuilds an empty in-memory vector index at startup.
+The backend creates local development tables, seeds the business data and bundled documents, and persists embeddings with chunks. SQLite uses an exact in-process cosine calculation for development and tests; PostgreSQL uses pgvector cosine distance.
 
 In a second terminal:
 
@@ -71,7 +75,7 @@ npm ci
 npm run dev
 ```
 
-Vite serves the UI at <http://localhost:5173>; it calls the API at `http://localhost:8000` by default. Set `VITE_API_URL` if the API runs elsewhere. Local SQLite and in-memory Qdrant are development conveniences; use PostgreSQL and persistent Qdrant for a multi-process deployment.
+Vite serves the UI at <http://localhost:5173>; it calls the API at `http://localhost:8000` by default. Set `VITE_API_URL` if the API runs elsewhere. Local SQLite is a development convenience; use Neon PostgreSQL with pgvector for deployment.
 
 ## Architecture
 
@@ -85,13 +89,13 @@ React + TypeScript + Vite
        /    |     \
  document   SQL   calculator
  search   query   and metadata
-   |        |       |
- Qdrant  PostgreSQL |
    \        |      /
+   PostgreSQL + pgvector
+          |
     citations + safe tool summary
 ```
 
-The backend is divided into routers, ingestion, document/index services, embeddings/vector-store adapters, agent/tool orchestration, SQL validation/execution, database models, and telemetry. PostgreSQL stores application data and extracted document chunks; Qdrant holds searchable vectors and payload metadata. The default deterministic router selects tools without an LLM; when configured, the LLM can select tools and synthesize answers from returned evidence. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the component flow and trust boundaries.
+The backend is divided into routers, ingestion, document/index services, embeddings/vector-store adapters, agent/tool orchestration, SQL validation/execution, database models, and telemetry. PostgreSQL stores business and application data, extracted chunks, metadata, and pgvector embeddings. The default deterministic router selects tools without an LLM; when configured, the LLM can select tools and synthesize answers from returned evidence. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the component flow and trust boundaries.
 
 ### Bundled data
 
@@ -103,7 +107,7 @@ All application routes are under `/api`; interactive OpenAPI documentation is av
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/health` | API and database/vector-store health |
+| `GET` | `/api/health` | API and PostgreSQL/pgvector health |
 | `GET` / `POST` / `DELETE` | `/api/documents` and `/api/documents/{id}` | List, upload, and delete indexed documents |
 | `POST` | `/api/documents/search` | Retrieve evidence citations for a query |
 | `GET` | `/api/documents/{id}/chunks` | View extracted source chunks |
@@ -135,6 +139,7 @@ The response includes an answer, evidence citations, selected tools, generated S
 - Uploads have an allowlist, a configurable size cap (20 MB by default), safe extraction, and duplicate-content handling. Source files are stored outside the frontend static tree.
 - API inputs use Pydantic validation; CORS origins and rate limits are configurable; request IDs are returned; unhandled errors return a generic response; telemetry redacts common credential patterns and does not store provider secrets.
 - The default rate limiter is in-memory and intended for a single-process demo. Production deployments need authentication/authorization, shared rate-limit storage, secret management, persistent backups, operational alerting, and a reviewed deployment configuration. The demo does not implement tenant isolation or user accounts.
+- Render uses Neon for all durable application records and chunks. `DATABASE_URL` should use Neon’s pooled connection string for application traffic; optionally set `MIGRATION_DATABASE_URL` to Neon’s direct (non-pooled) connection string for Alembic. Uploaded original files under `/tmp/uploads` are ephemeral on Render; extracted text, citations, and the source-context viewer remain available from PostgreSQL, but original binaries are not durable there.
 
 ## Tests and evaluations
 

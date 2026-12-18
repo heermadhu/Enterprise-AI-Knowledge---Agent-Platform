@@ -1,7 +1,5 @@
-import asyncio
-
-from app.embeddings import LOCAL_DIMENSION, local_embedding
-from app.vector_store import VectorStore
+from app.config import get_settings
+from app.embeddings import LOCAL_DIMENSION, embedding_signature, local_embedding
 
 
 def test_local_embedding_is_normalized_and_deterministic() -> None:
@@ -12,21 +10,13 @@ def test_local_embedding_is_normalized_and_deterministic() -> None:
     assert abs(sum(value * value for value in first) - 1) < 1e-6
 
 
-def test_qdrant_stores_and_retrieves_chunk_metadata() -> None:
-    store = VectorStore()
-    vector = local_embedding("NovaTech remote work policy")
-    asyncio.run(
-        store.upsert(
-            [
-                {
-                    "id": "a2a7943f-fd55-4f16-a7f6-1dcf88f3d9c2",
-                    "vector": vector,
-                    "payload": {"filename": "Remote Work Policy.txt", "content": "Employees may work remotely."},
-                }
-            ]
-        )
-    )
-    results = asyncio.run(store.search(vector, limit=1))
+def test_embedding_signature_tracks_hosted_model_and_endpoint(monkeypatch) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "embedding_provider", "openai")
+    monkeypatch.setattr(settings, "embedding_model", "embedding-model-a")
+    monkeypatch.setattr(settings, "embedding_base_url", "https://provider.example/v1")
+    first = embedding_signature()
 
-    assert results[0]["payload"]["filename"] == "Remote Work Policy.txt"
-    assert results[0]["score"] > 0.99
+    monkeypatch.setattr(settings, "embedding_model", "embedding-model-b")
+
+    assert embedding_signature() != first

@@ -123,7 +123,7 @@ async def _invoke_tool(
     try:
         if name == "document_search":
             args = DocumentSearchArgs.model_validate(arguments)
-            sources = await retrieve_chunks(args.query, args.limit)
+            sources = await retrieve_chunks(args.query, args.limit, session)
             sources = [source for source in sources if source["score"] >= MIN_DOCUMENT_EVIDENCE_SCORE]
             source_cache.extend(sources)
             return {"citations": sources}
