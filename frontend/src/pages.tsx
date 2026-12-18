@@ -481,7 +481,7 @@ export function DocumentsView({ initialSearch, onSearchUsed, onViewSource }: {
             {documents.map((document) => <tr key={document.id}><td><div className="table-file"><div className="file-icon"><FileText size={16} /></div><div><strong>{document.filename}</strong><small>{document.content_type}</small></div></div></td><td><span className={`status-badge ${document.status !== "indexed" ? "pending" : ""}`}><span />{document.status}</span></td><td>{document.chunk_count}</td><td>{formatBytes(document.file_size)}</td><td>{formatDate(document.uploaded_at)}</td><td><button className="table-action danger-hover" onClick={() => void deleteDocument(document)} aria-label={`Delete ${document.filename}`}><Trash2 size={15} /></button></td></tr>)}
           </tbody></table></div>
           {!loading && documents.length === 0 && <div className="empty-panel"><div className="empty-icon"><Files size={20} /></div><strong>Your source library is empty</strong><p>Add a PDF, DOCX, TXT, or CSV to start building a searchable knowledge base.</p><label className="button button-secondary upload-cta"><Upload size={15} />Choose a file<input type="file" accept=".pdf,.docx,.txt,.csv" multiple onChange={(event) => setFiles(Array.from(event.target.files ?? []))} /></label></div>}
-          <div className="upload-guidance"><ShieldCheck size={14} /><span>The API enforces its configured upload size limit. Content is extracted, chunked, embedded, and indexed in Qdrant.</span></div>
+          <div className="upload-guidance"><ShieldCheck size={14} /><span>The API enforces its configured upload size limit. Content is extracted, chunked, embedded, and indexed in PostgreSQL with pgvector.</span></div>
         </article>
 
         <article className="panel document-search-panel">

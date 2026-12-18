@@ -10,8 +10,10 @@ services:
     dockerCommand: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"
     healthCheckPath: /api/health
     envVars:
+      # Use Neon's pooled endpoint for application traffic.
       - key: DATABASE_URL
         sync: false
+      # Use Neon's direct endpoint for Alembic DDL and extension changes.
       - key: MIGRATION_DATABASE_URL
         sync: false
       - key: CORS_ORIGINS
