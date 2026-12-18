@@ -17,7 +17,7 @@ services:
       - key: MIGRATION_DATABASE_URL
         sync: false
       - key: CORS_ORIGINS
-        value: https://novatech-frontend.onrender.com
+        value: https://novatech-frontend-jgba.onrender.com
       - key: EMBEDDING_PROVIDER
         value: local
       - key: EMBEDDING_MODEL
@@ -35,7 +35,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_URL
-        value: https://novatech-api.onrender.com
+        value: https://novatech-api-r5e5.onrender.com
     routes:
       - type: rewrite
         source: /*

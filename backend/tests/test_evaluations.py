@@ -1,4 +1,18 @@
-from app.routers.evaluations import _case_result
+from pathlib import Path
+
+from app.routers.evaluations import CASE_FILE, _case_result, load_cases
+
+
+def test_evaluation_dataset_contains_all_48_cases() -> None:
+    assert len(load_cases()) == 48
+
+
+def test_backend_image_copies_evaluation_dataset_to_runtime_path() -> None:
+    repository_root = Path(__file__).resolve().parents[2]
+    dockerfile = (repository_root / "backend" / "Dockerfile").read_text()
+
+    assert CASE_FILE == repository_root / "evaluation" / "cases.json"
+    assert "COPY evaluation/ /evaluation/" in dockerfile
 
 
 def test_numeric_evaluation_keyword_matches_rounded_answer() -> None:

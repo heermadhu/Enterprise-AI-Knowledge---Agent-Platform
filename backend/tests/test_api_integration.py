@@ -72,9 +72,11 @@ def test_evaluation_runs_real_cases_and_reports_measured_metrics() -> None:
     with TestClient(app) as client:
         cases = client.get("/api/evaluations/cases")
         assert cases.status_code == 200
-        assert cases.json()["count"] >= 40
+        assert cases.json()["count"] == 48
 
         run = client.post("/api/evaluations/runs", json={"limit": 2})
+        history = client.get("/api/evaluations/runs")
+        detail = client.get(f"/api/evaluations/runs/{run.json()['id']}")
 
     assert run.status_code == 201
     result = run.json()
@@ -82,6 +84,10 @@ def test_evaluation_runs_real_cases_and_reports_measured_metrics() -> None:
     assert result["total_cases"] == 2
     assert result["summary"]["answer_correctness"] is not None
     assert len(result["results"]) == 2
+    assert history.status_code == 200
+    assert any(item["id"] == result["id"] for item in history.json())
+    assert detail.status_code == 200
+    assert len(detail.json()["results"]) == 2
 
 
 def test_document_upload_indexes_searchable_text_and_rejects_duplicates() -> None:
