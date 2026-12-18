@@ -1,0 +1,63 @@
+
+services:
+  # FastAPI backend
+  - type: web
+    name: novatech-api
+    runtime: docker
+    plan: free
+    region: singapore
+
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+
+    dockerCommand: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"
+
+    healthCheckPath: /api/health
+
+    envVars:
+      - key: APP_ENV
+        value: production
+
+      - key: DATABASE_URL
+        sync: false
+
+      - key: QDRANT_URL
+        sync: false
+
+      - key: QDRANT_API_KEY
+        sync: false
+
+      - key: CORS_ORIGINS
+        value: https://novatech-frontend.onrender.com
+
+      - key: EMBEDDING_PROVIDER
+        value: local
+
+      - key: LLM_PROVIDER
+        value: disabled
+
+      - key: UPLOAD_DIR
+        value: /tmp/uploads
+
+  # React frontend
+  - type: web
+    name: novatech-frontend
+    runtime: static
+    plan: free
+    region: singapore
+    rootDir: frontend
+
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+
+      - key: VITE_API_URL
+        value: https://novatech-api.onrender.com
+
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
